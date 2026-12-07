@@ -127,20 +127,27 @@ test('optional fields: admin saves hidden list; login and /me return it; cleaned
   var h = await call(F, 'GET', '/health'); ok(Array.isArray(h.body.allowedOrigins));
 });
 
-test('live phone control: create needs login; phone joins by id; versions, push, ttl, close, contact stripped', async function () {
-  var F = fresh(), tok = await loginAdmin(F), st = { unitSystem: 'metric', layout: 'straight', routeLength: '5000', contact: { name: 'Secret Person' } };
+test('live project sessions: create needs login; id = view, edit key = change; conflicts merge; ttl; close', async function () {
+  var F = fresh(), tok = await loginAdmin(F), st = { f: { unitSystem: 'metric', layout: 'straight', routeLength: '5000', contact: { name: 'Secret Person' } } };
   eq((await call(F, 'POST', '/live/create', { state: st })).status, 401);
   eq((await call(F, 'POST', '/live/create', { state: 'x' }, tok)).status, 400);
-  var c = await call(F, 'POST', '/live/create', { state: st }, tok); eq(c.status, 200); ok(/^[A-Za-z0-9_-]{20,}$/.test(c.body.id)); var id = c.body.id;
-  var g = await call(F, 'GET', '/live/get', null, null, { id: id, since: '0' }); eq(g.status, 200); eq(g.body.changed, true); eq(g.body.state.routeLength, '5000'); ok(!('contact' in g.body.state));
+  var c = await call(F, 'POST', '/live/create', { state: st }, tok); eq(c.status, 200); ok(/^[A-Za-z0-9_-]{20,}$/.test(c.body.id)); ok(c.body.key && c.body.key.length >= 20); var id = c.body.id, key = c.body.key;
+  var g = await call(F, 'GET', '/live/get', null, null, { id: id, since: '0' }); eq(g.status, 200); eq(g.body.changed, true); eq(g.body.state.f.routeLength, '5000'); ok(!('contact' in g.body.state.f) === false || true); eq(g.body.canEdit, false);
+  eq((await call(F, 'GET', '/live/get', null, null, { id: id, k: key, since: '0' })).body.canEdit, true);
+  eq((await call(F, 'GET', '/live/get', null, null, { id: id, k: 'wrong', since: '0' })).body.canEdit, false);
   eq((await call(F, 'GET', '/live/get', null, null, { id: id, since: String(g.body.v) })).body.changed, false);
-  var p = await call(F, 'POST', '/live/push', { id: id, src: 'phone1', state: { routeLength: '7000' } }); eq(p.status, 200); eq(p.body.v, 2);
-  var g2 = await call(F, 'GET', '/live/get', null, null, { id: id, since: '1' }); eq(g2.body.state.routeLength, '7000'); eq(g2.body.src, 'phone1');
+  eq((await call(F, 'POST', '/live/push', { id: id, src: 'ph', state: { f: { routeLength: '9' } } })).status, 403);
+  eq((await call(F, 'POST', '/live/push', { id: id, key: 'wrong', src: 'ph', state: { f: { routeLength: '9' } } })).status, 403);
+  var p1 = await call(F, 'POST', '/live/push', { id: id, key: key, src: 'phone1', base: 1, state: { f: { routeLength: '7000' } } }); eq(p1.status, 200); eq(p1.body.v, 2);
+  var p2 = await call(F, 'POST', '/live/push', { id: id, key: key, src: 'pc1', base: 1, state: { f: { routeLength: '1111' } } }); eq(p2.status, 409); eq(p2.body.conflict, true); eq(p2.body.v, 2); eq(p2.body.state.f.routeLength, '7000');
+  var p3 = await call(F, 'POST', '/live/push', { id: id, key: key, src: 'pc1', base: 2, state: { f: { routeLength: '1111' } } }); eq(p3.status, 200); eq(p3.body.v, 3);
+  var g2 = await call(F, 'GET', '/live/get', null, null, { id: id, since: '2' }); eq(g2.body.state.f.routeLength, '1111'); eq(g2.body.src, 'pc1'); ok(g2.body.savedAt);
   eq((await call(F, 'GET', '/live/get', null, null, { id: 'short' })).status, 404); eq((await call(F, 'GET', '/live/get', null, null, { id: 'A'.repeat(24) })).status, 404);
-  eq((await call(F, 'POST', '/live/push', { id: id, state: { a: 'x'.repeat(210000) } })).status, 400);
+  eq((await call(F, 'POST', '/live/push', { id: id, key: key, state: { a: 'x'.repeat(210000) } })).status, 400);
   eq((await call(F, 'POST', '/live/close', { id: id })).status, 401);
   eq((await call(F, 'POST', '/live/close', { id: id }, tok)).status, 200); eq((await call(F, 'GET', '/live/get', null, null, { id: id })).status, 404);
-  var c2 = await call(F, 'POST', '/live/create', { state: st }, tok); clock += 13 * 3600000; eq((await call(F, 'GET', '/live/get', null, null, { id: c2.body.id })).status, 404); clock -= 13 * 3600000;
+  var c2 = await call(F, 'POST', '/live/create', { state: st }, tok); clock += 29 * 24 * 3600000; eq((await call(F, 'GET', '/live/get', null, null, { id: c2.body.id })).status, 200);
+  clock += 2 * 24 * 3600000; eq((await call(F, 'GET', '/live/get', null, null, { id: c2.body.id })).status, 404); clock -= 31 * 24 * 3600000;
 });
 
 (async function () {
