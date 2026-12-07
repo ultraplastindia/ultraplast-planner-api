@@ -43,3 +43,13 @@ CREATE TABLE IF NOT EXISTS throttle (
   window_start TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS users_status_idx ON users (status);
+
+CREATE TABLE IF NOT EXISTS live_sessions (
+  id TEXT PRIMARY KEY,
+  state TEXT NOT NULL,
+  v INTEGER NOT NULL DEFAULT 1,
+  src TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

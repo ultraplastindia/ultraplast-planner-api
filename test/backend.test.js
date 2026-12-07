@@ -116,6 +116,33 @@ test('env-only mail (SMTP_USER / SMTP_PASS) works before Settings is used', asyn
   var F = fresh({ SMTP_USER: 'boot@gmail.com', SMTP_PASS: 'aaaa bbbb cccc dddd' }); var r = await call(F, 'POST', '/auth/register', REG); eq(r.status, 200); ok(sent[0].via.indexOf('boot@gmail.com@smtp.gmail.com') === 0);
 });
 
+test('optional fields: admin saves hidden list; login and /me return it; cleaned; non-admin refused; UCPL company', async function () {
+  var F = fresh(), tok = await loginAdmin(F);
+  var g0 = await call(F, 'GET', '/admin/ui', null, tok); eq(g0.body.ui.hiddenFields, []);
+  var p = await call(F, 'POST', '/admin/ui', { hiddenFields: ['gap', 'upstream', 'gap', 'bad key!', '<script>', 'weight'] }, tok); eq(p.status, 200); eq(p.body.ui.hiddenFields, ['gap', 'upstream', 'weight']);
+  eq((await call(F, 'POST', '/admin/ui', { hiddenFields: 'gap' }, tok)).status, 400);
+  var me = await call(F, 'GET', '/auth/me', null, tok); eq(me.body.ui.hiddenFields, ['gap', 'upstream', 'weight']); eq(me.body.user.company, 'UCPL');
+  var lg = await call(F, 'POST', '/auth/login', { email: 'admin@ultraplast.test', password: 'Admin12345' }); eq(lg.body.ui.hiddenFields, ['gap', 'upstream', 'weight']);
+  eq((await call(F, 'POST', '/admin/ui', { hiddenFields: [] })).status, 401);
+  var h = await call(F, 'GET', '/health'); ok(Array.isArray(h.body.allowedOrigins));
+});
+
+test('live phone control: create needs login; phone joins by id; versions, push, ttl, close, contact stripped', async function () {
+  var F = fresh(), tok = await loginAdmin(F), st = { unitSystem: 'metric', layout: 'straight', routeLength: '5000', contact: { name: 'Secret Person' } };
+  eq((await call(F, 'POST', '/live/create', { state: st })).status, 401);
+  eq((await call(F, 'POST', '/live/create', { state: 'x' }, tok)).status, 400);
+  var c = await call(F, 'POST', '/live/create', { state: st }, tok); eq(c.status, 200); ok(/^[A-Za-z0-9_-]{20,}$/.test(c.body.id)); var id = c.body.id;
+  var g = await call(F, 'GET', '/live/get', null, null, { id: id, since: '0' }); eq(g.status, 200); eq(g.body.changed, true); eq(g.body.state.routeLength, '5000'); ok(!('contact' in g.body.state));
+  eq((await call(F, 'GET', '/live/get', null, null, { id: id, since: String(g.body.v) })).body.changed, false);
+  var p = await call(F, 'POST', '/live/push', { id: id, src: 'phone1', state: { routeLength: '7000' } }); eq(p.status, 200); eq(p.body.v, 2);
+  var g2 = await call(F, 'GET', '/live/get', null, null, { id: id, since: '1' }); eq(g2.body.state.routeLength, '7000'); eq(g2.body.src, 'phone1');
+  eq((await call(F, 'GET', '/live/get', null, null, { id: 'short' })).status, 404); eq((await call(F, 'GET', '/live/get', null, null, { id: 'A'.repeat(24) })).status, 404);
+  eq((await call(F, 'POST', '/live/push', { id: id, state: { a: 'x'.repeat(210000) } })).status, 400);
+  eq((await call(F, 'POST', '/live/close', { id: id })).status, 401);
+  eq((await call(F, 'POST', '/live/close', { id: id }, tok)).status, 200); eq((await call(F, 'GET', '/live/get', null, null, { id: id })).status, 404);
+  var c2 = await call(F, 'POST', '/live/create', { state: st }, tok); clock += 13 * 3600000; eq((await call(F, 'GET', '/live/get', null, null, { id: c2.body.id })).status, 404); clock -= 13 * 3600000;
+});
+
 (async function () {
   for (var i = 0; i < queue.length; i++) { try { await queue[i][1](); pass++; console.log('  PASS  ' + queue[i][0]); } catch (e) { fail++; console.log('  FAIL  ' + queue[i][0] + '\n        ' + (e && e.stack ? e.stack.split('\n').slice(0, 4).join('\n        ') : e)); } }
   console.log('\n' + pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
